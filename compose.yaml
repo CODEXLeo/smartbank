@@ -1,0 +1,10 @@
+services:
+  mysql:
+    image: 'mysql:8.4'
+    environment:
+      - 'MYSQL_DATABASE=smartbank'
+      - 'MYSQL_USER=smartbank'
+      - 'MYSQL_PASSWORD=smartbank-dev'
+      - 'MYSQL_ROOT_PASSWORD=smartbank-root-dev'
+    ports:
+      - '3306'
