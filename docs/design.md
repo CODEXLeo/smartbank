@@ -142,3 +142,14 @@ UTC. "1 December" means 00:00 to 24:00 in Kolkata, not in UTC (where it would st
   that production would fail.
 - The test database keeps its data directory in memory (tmpfs), which cut container
   start-up from over two minutes to 20 seconds on Windows (problems-and-fixes, entry 6).
+
+## Data sources (planned, week 3)
+
+**Importing a downloaded bank statement file (CSV) instead of connecting to a bank.**
+- *Why:* real banks let customers download their own statements, so the AI categorisation can
+  run on realistic transaction text without any regulated connection. Connecting to real
+  accounts is only possible for regulated institutions (Account Aggregator framework for
+  data, NPCI for payments), so it is out of scope by design.
+- Demos and tests use a made-up sample file that looks like a real statement. A real personal
+  statement never goes into the repository.
+- Because the model runs locally (Ollama), imported transactions never leave the machine.

@@ -129,6 +129,25 @@ the test database's data directory in memory with tmpfs: start-up went from over
 to 20 seconds. Only raising the timeout would have hidden the cause; the timestamps showed me
 what to fix.
 
+**Is this a real bank? Does it connect to real bank accounts?**
+No. It is a simulated core-banking backend: the kind of system a bank runs internally, with
+its own database, and the money in it is not real. It cannot touch real accounts, and should
+not: in India, account data is shared through RBI's Account Aggregator framework, where a
+licensed aggregator carries the data with the customer's consent between regulated
+institutions only, and payments need a bank or a licensed payment provider on NPCI's network.
+What the project does model is the hard part of a bank's own system: exact money, a ledger
+that cannot drift from the balance, ownership checks and, next, concurrent transfers. In a
+real deployment the transactions would come from the bank's core system, or, for a fintech,
+from Account Aggregator data with the customer's consent.
+
+**Then what real problem does it solve?**
+The engineering problems every bank has: money must be exact; the balance and the history
+must always agree; customers must only ever see their own data; a failure must never leave
+money half-moved; two operations at the same moment must not overdraw an account. And, with
+the AI part, a problem customers see every day: statement lines like
+`UPI/P2M/4829XX/ZOMATO-PG` are unreadable, so the app turns them into categories and answers
+questions such as "how much did I spend on food last month?"
+
 **How do you know your tests actually test anything?**
 I planted bugs, one at a time, predicted which tests would fail, and checked:
 - Ownership filter removed (any customer could read any account by its number): only
