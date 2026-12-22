@@ -176,3 +176,42 @@ A unit test now checks that a rejected credit leaves the balance at 0.00.
 
 **Interview angle.** "Order of operations: all validation first, state change last, so a
 failure can never leave an object half-updated. I pinned it with a test."
+
+---
+
+## 8. First push: "Repository not found"
+
+**Seen.** `git push -u origin main` answered `ERROR: Repository not found.`
+
+**Reading it.** That message comes from GitHub *after* it has accepted the SSH key. A key
+problem would say `Permission denied (publickey)` instead. So authentication worked; the
+repository simply did not exist yet. `git push` cannot create a GitHub repository; it has to
+be created on github.com first (empty, so its history does not clash with the local one).
+
+**Fix.** Created `CODEXLeo/smartbank` on GitHub with no README, `.gitignore` or licence.
+
+---
+
+## 9. Second push: "the receiving end does not support this repository's hash algorithm"
+
+**Seen.** After creating the repository, the push failed with that message.
+
+**Evidence.** `git rev-parse --show-object-format` in the local repository printed `sha1`
+(commit IDs are 40 hex characters). The GitHub repository had been created with the
+**SHA-256** object format option.
+
+**Cause.** Git names every commit, tree and file by a hash of its content. A SHA-1
+repository and a SHA-256 repository name the same content differently, so one cannot push
+into the other, and a repository cannot be converted in place.
+
+**Fix.** Deleted the empty GitHub repository and created it again with the default SHA-1
+format. The push then succeeded (97 objects).
+
+**Why SHA-1 and not SHA-256.** SHA-256 is the newer, stronger format, but tool support for it
+is still incomplete (some hosting features, CI tools and older clients cannot read it). Git
+already protects SHA-1 repositories against the known collision attack, and every other
+repository I have is SHA-1, so SHA-1 is the practical choice for now.
+
+**Interview angle.** "I hit a git object-format mismatch: my local repo was SHA-1 and I had
+created the remote as SHA-256. `git rev-parse --show-object-format` confirmed it; since the
+remote was empty, I recreated it as SHA-1."

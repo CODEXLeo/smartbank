@@ -1,5 +1,7 @@
 # smartbank
 
+[![CI](https://github.com/CODEXLeo/smartbank/actions/workflows/ci.yml/badge.svg)](https://github.com/CODEXLeo/smartbank/actions/workflows/ci.yml)
+
 A small banking backend in Spring Boot, built to show two things: correct handling of money
 (exact amounts, a ledger that cannot drift from the balance, one transaction per change) and,
 from week 3, AI used only where it helps and never where money is decided.
@@ -81,3 +83,7 @@ sh ./mvnw test      # Docker must be running
 - [docs/interview.md](docs/interview.md): how to present the project, likely questions with answers
 - [docs/problems-and-fixes.md](docs/problems-and-fixes.md): what went wrong while building it, how it was diagnosed and fixed
 - [docs/learning/week-01.md](docs/learning/week-01.md): the concepts behind the week 1 code
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).
