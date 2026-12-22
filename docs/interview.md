@@ -129,6 +129,22 @@ the test database's data directory in memory with tmpfs: start-up went from over
 to 20 seconds. Only raising the timeout would have hidden the cause; the timestamps showed me
 what to fix.
 
+**How do you know your tests actually test anything?**
+I planted bugs, one at a time, predicted which tests would fail, and checked:
+- Ownership filter removed (any customer could read any account by its number): only
+  `cannotSeeSomeoneElsesAccount` failed, 200 instead of 404. All unit tests passed, because
+  the bug is in the query, which only the integration test exercises.
+- Zero amounts allowed in `credit`: only the two zero cases of the unit test failed. All
+  integration tests passed, because the API never sends a zero to `credit` and MySQL's
+  `CHECK (amount > 0)` would reject one anyway. So the unit test is the only layer that
+  checks that rule directly.
+- Password check removed from login: only `badLoginsLookTheSame` failed, 200 instead of 401.
+  Every other test uses the right password, so without that one negative test the bug
+  would have shipped with every test green.
+
+Each prediction matched. Together they show why I keep both kinds of test: each bug was
+caught by exactly one layer, and a different layer each time.
+
 ## Known weaknesses (say them before they are found)
 
 - Tokens cannot be revoked before they expire (15 minutes). Refresh tokens with rotation,
@@ -138,3 +154,5 @@ what to fix.
 - The JWT secret has a development default in `application.properties`. A real deployment
   must set `SMARTBANK_JWT_SECRET`.
 - No deposits other than the opening deposit yet, and no transfers: that is week 2.
+- No test yet sends a correctly signed token with the wrong issuer, so removing the issuer
+  check would not be caught. A test for it is a small addition.

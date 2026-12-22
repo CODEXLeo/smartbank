@@ -77,6 +77,12 @@ sh ./mvnw test      # Docker must be running
   accounts, duplicate email, uniform login errors, another customer's account (404), missing
   or forged tokens (401) and invalid input (400).
 
+To check that the tests catch real mistakes, three bugs were planted one at a time: no
+ownership filter on account lookups, zero amounts allowed, and login without a password
+check. Each was caught by exactly the test predicted beforehand, and a different layer
+caught each one (two by integration tests, one only by a unit test). Details in
+[docs/interview.md](docs/interview.md).
+
 ## Documentation
 
 - [docs/design.md](docs/design.md): every decision and its trade-off
