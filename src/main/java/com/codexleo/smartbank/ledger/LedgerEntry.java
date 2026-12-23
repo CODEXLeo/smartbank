@@ -5,6 +5,7 @@ import java.time.Instant;
 
 import com.codexleo.smartbank.account.Account;
 import com.codexleo.smartbank.common.error.InvalidRequestException;
+import com.codexleo.smartbank.transfer.Transfer;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -56,6 +57,11 @@ public class LedgerEntry {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
+    /** The transfer this entry belongs to; null for entries such as an opening deposit. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "transfer_id", updatable = false)
+    private Transfer transfer;
+
     protected LedgerEntry() {
         // for JPA
     }
@@ -65,12 +71,14 @@ public class LedgerEntry {
             EntryType entryType,
             BigDecimal amount,
             BigDecimal balanceAfter,
-            String description) {
+            String description,
+            Transfer transfer) {
         this.account = account;
         this.entryType = entryType;
         this.amount = amount;
         this.balanceAfter = balanceAfter;
         this.description = description;
+        this.transfer = transfer;
         this.createdAt = Instant.now();
     }
 
@@ -80,7 +88,8 @@ public class LedgerEntry {
             EntryType entryType,
             BigDecimal amount,
             BigDecimal balanceAfter,
-            String description) {
+            String description,
+            Transfer transfer) {
         if (description == null || description.isBlank()) {
             throw new InvalidRequestException("Description is required");
         }
@@ -88,7 +97,7 @@ public class LedgerEntry {
         if (trimmed.length() > 200) {
             throw new InvalidRequestException("Description must be at most 200 characters");
         }
-        return new LedgerEntry(account, entryType, amount, balanceAfter, trimmed);
+        return new LedgerEntry(account, entryType, amount, balanceAfter, trimmed, transfer);
     }
 
     public Long getId() {
@@ -117,5 +126,9 @@ public class LedgerEntry {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public Transfer getTransfer() {
+        return transfer;
     }
 }

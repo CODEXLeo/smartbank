@@ -3,10 +3,12 @@ package com.codexleo.smartbank.account;
 import java.math.BigDecimal;
 import java.time.Instant;
 
+import com.codexleo.smartbank.common.error.InsufficientFundsException;
 import com.codexleo.smartbank.common.error.InvalidRequestException;
 import com.codexleo.smartbank.customer.Customer;
 import com.codexleo.smartbank.ledger.EntryType;
 import com.codexleo.smartbank.ledger.LedgerEntry;
+import com.codexleo.smartbank.transfer.Transfer;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -25,8 +27,8 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 /**
- * A bank account. The balance has no setter: it changes only through {@link #credit}
- * (and, from week 2, debit), and each change produces the matching {@link LedgerEntry}.
+ * A bank account. The balance has no setter: it changes only through {@link #credit} and
+ * {@link #debit}, and each change produces the matching {@link LedgerEntry}.
  * So the balance and the ledger cannot drift apart.
  */
 @Entity
@@ -94,11 +96,35 @@ public class Account {
 
     /** Adds money and returns the ledger entry that records it. */
     public LedgerEntry credit(BigDecimal amount, String description) {
+        return credit(amount, description, null);
+    }
+
+    /** Adds money as part of a transfer (or of nothing, when transfer is null). */
+    public LedgerEntry credit(BigDecimal amount, String description, Transfer transfer) {
         requireActive();
         BigDecimal money = requireValidAmount(amount);
         BigDecimal newBalance = this.balance.add(money);
         // Build the entry first: if anything about it is invalid, the balance is untouched.
-        LedgerEntry entry = LedgerEntry.record(this, EntryType.CREDIT, money, newBalance, description);
+        LedgerEntry entry = LedgerEntry.record(
+                this, EntryType.CREDIT, money, newBalance, description, transfer);
+        this.balance = newBalance;
+        return entry;
+    }
+
+    /**
+     * Takes money out and returns the ledger entry that records it. Refused if the balance
+     * is too low: there is no overdraft. The caller must hold a lock on this account's row,
+     * otherwise two debits could both see the old balance (see TransferExecutor).
+     */
+    public LedgerEntry debit(BigDecimal amount, String description, Transfer transfer) {
+        requireActive();
+        BigDecimal money = requireValidAmount(amount);
+        if (this.balance.compareTo(money) < 0) {
+            throw new InsufficientFundsException(accountNumber);
+        }
+        BigDecimal newBalance = this.balance.subtract(money);
+        LedgerEntry entry = LedgerEntry.record(
+                this, EntryType.DEBIT, money, newBalance, description, transfer);
         this.balance = newBalance;
         return entry;
     }

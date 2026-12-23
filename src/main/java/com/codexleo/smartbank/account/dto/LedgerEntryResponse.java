@@ -12,6 +12,7 @@ public record LedgerEntryResponse(
         BigDecimal amount,
         BigDecimal balanceAfter,
         String description,
+        String transferReference,
         Instant createdAt
 ) {
 
@@ -22,6 +23,7 @@ public record LedgerEntryResponse(
                 entry.getAmount(),
                 entry.getBalanceAfter(),
                 entry.getDescription(),
+                entry.getTransfer() == null ? null : entry.getTransfer().getReference(),
                 entry.getCreatedAt());
     }
 }

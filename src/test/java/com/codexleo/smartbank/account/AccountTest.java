@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 
+import com.codexleo.smartbank.common.error.InsufficientFundsException;
 import com.codexleo.smartbank.common.error.InvalidRequestException;
 import com.codexleo.smartbank.customer.Customer;
 import com.codexleo.smartbank.ledger.EntryType;
@@ -90,5 +91,55 @@ class AccountTest {
         assertThat(Account.requireValidAmount(new BigDecimal("100"))).isEqualTo(new BigDecimal("100.00"));
         assertThat(Account.requireValidAmount(new BigDecimal("1E+2"))).isEqualTo(new BigDecimal("100.00"));
         assertThat(Account.requireValidAmount(new BigDecimal("5.50000"))).isEqualTo(new BigDecimal("5.50"));
+    }
+
+    // ------------------------------------------------------------------ debit (week 2)
+
+    @Test
+    @DisplayName("A debit lowers the balance and returns a DEBIT entry carrying the new balance")
+    void debitRecordsRunningBalance() {
+        Account account = newAccount();
+        account.credit(new BigDecimal("1000.00"), "Opening deposit");
+
+        LedgerEntry entry = account.debit(new BigDecimal("250.50"), "Transfer out", null);
+
+        assertThat(account.getBalance()).isEqualTo(new BigDecimal("749.50"));
+        assertThat(entry.getEntryType()).isEqualTo(EntryType.DEBIT);
+        assertThat(entry.getAmount()).isEqualTo(new BigDecimal("250.50"));
+        assertThat(entry.getBalanceAfter()).isEqualTo(new BigDecimal("749.50"));
+    }
+
+    @Test
+    @DisplayName("The whole balance can be spent, down to exactly 0.00")
+    void debitCanEmptyTheAccount() {
+        Account account = newAccount();
+        account.credit(new BigDecimal("100.00"), "Opening deposit");
+
+        account.debit(new BigDecimal("100"), "Everything", null);
+
+        assertThat(account.getBalance()).isEqualTo(new BigDecimal("0.00"));
+    }
+
+    @Test
+    @DisplayName("No overdraft: a debit larger than the balance is refused and changes nothing")
+    void debitBeyondBalanceIsRefused() {
+        Account account = newAccount();
+        account.credit(new BigDecimal("100.00"), "Opening deposit");
+
+        assertThatThrownBy(() -> account.debit(new BigDecimal("100.01"), "Too much", null))
+                .isInstanceOf(InsufficientFundsException.class)
+                .hasMessageContaining("123456789012");
+        assertThat(account.getBalance()).isEqualTo(new BigDecimal("100.00"));
+    }
+
+    @ParameterizedTest(name = "debit of {0} is refused")
+    @ValueSource(strings = {"0", "-5", "1.001"})
+    void invalidDebitAmountsAreRefused(String amount) {
+        Account account = newAccount();
+        account.credit(new BigDecimal("100.00"), "Opening deposit");
+
+        assertThatThrownBy(() -> account.debit(new BigDecimal(amount), "x", null))
+                .isInstanceOf(InvalidRequestException.class);
+        assertThat(account.getBalance()).isEqualTo(new BigDecimal("100.00"));
     }
 }
