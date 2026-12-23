@@ -215,3 +215,69 @@ repository I have is SHA-1, so SHA-1 is the practical choice for now.
 **Interview angle.** "I hit a git object-format mismatch: my local repo was SHA-1 and I had
 created the remote as SHA-256. `git rev-parse --show-object-format` confirmed it; since the
 remote was empty, I recreated it as SHA-1."
+
+---
+
+## 10. Week 2: every integration test failed again, Docker was not running
+
+**Seen.** The first run of the week 2 tests: the unit tests passed and every Spring test
+failed with `Could not find a valid Docker environment`.
+
+**Evidence and cause.** The same message as entry 4, with the same empty list of
+configurations tried: Docker Desktop had not been started after the machine restarted.
+
+**Fix.** Started Docker Desktop, waited until `docker version` showed a `Server:` section,
+ran the tests again: 35 of 35 passed.
+
+**Lesson.** Recognising a known failure by its exact message saves the time of diagnosing it
+again. Before a test run: is Docker up?
+
+---
+
+## 11. Planted bug 2 failed differently from my prediction: foreign-key locks cause deadlocks
+
+**What I did.** To prove the row locks matter, I replaced `findByIdForUpdate` (which takes
+`SELECT ... FOR UPDATE`) with a plain `findById`, keeping `@Version`.
+
+**My prediction.** The opposite-transfers test would fail mostly with optimistic-lock
+failures (two transactions read the same version, the second update matches zero rows), and
+the overdraft test would fail because several threads read the same balance.
+
+**What happened.**
+- `oppositeTransfersAtTheSameTime` failed, but most failures were **deadlocks** (MySQL error
+  1213), on `update accounts ... where id=? and version=?` and on `insert into transfers`.
+  Only 4 were `ObjectOptimisticLockingFailureException`.
+- `overdraftRace` failed: expected 5 successful withdrawals, got 2. Fewer, not more, because
+  most of the losers died of deadlocks or version conflicts instead of succeeding.
+- The duplicate-request test passed (the unique key still protects it).
+
+So the prediction was right that the test fails, and wrong about why.
+
+**Root cause.** In InnoDB, inserting a row with a foreign key puts a **shared (S) lock** on
+the referenced parent row, so the parent cannot be deleted before the insert commits. The
+transfer row refers to both accounts, so:
+
+1. T1 and T2 read both accounts without locks.
+2. Each inserts its transfer row: each now holds S locks on both account rows (S locks do
+   not conflict with each other).
+3. Each runs `update accounts ...`, which needs an exclusive (X) lock, and an X lock must
+   wait until no other transaction holds an S lock on that row.
+4. T1 waits for T2's S lock, T2 waits for T1's: a cycle. InnoDB rolls one back with 1213.
+
+The optimistic-lock failures were the cases where one transaction committed before the other
+reached its update, so there was no cycle, only a stale version.
+
+**Why the real code does not have this.** `FOR UPDATE` takes the X lock on both accounts at
+the start (in a fixed order). The S lock that the later insert asks for is on a row the
+transaction already holds exclusively, so it never waits.
+
+**Lesson.** Locks come from more places than the statements you write: foreign-key checks,
+unique-index checks and gap locks all lock rows. "Read, then update" is a deadlock risk in
+InnoDB whenever something in between takes shared locks. Lock what you will change, first,
+in a fixed order. And when a prediction is wrong, the gap is worth understanding, not hiding.
+
+**Interview angle.** "I removed the row lock to prove it mattered and predicted optimistic-lock
+failures. Instead I mostly got deadlocks. The log showed them on the account update after the
+transfer insert, which led me to InnoDB's shared locks for foreign-key checks: both
+transactions held shared locks and both wanted to upgrade. `FOR UPDATE` avoids that by taking
+the exclusive lock up front."

@@ -10,8 +10,10 @@ in your own words rather than memorising them.
 > exactly: BigDecimal everywhere, a ledger table with one row per movement, and a balance
 > that can only change through a method that also writes the ledger row, in the same
 > transaction, so the two can never disagree. MySQL constraints back that up. It is tested
-> against a real MySQL in Docker with Testcontainers. Next I am adding transfers, and then AI
-> to categorise transactions, using a local model and only where rules fail.
+> against a real MySQL in Docker with Testcontainers. Transfers lock both accounts in a fixed
+> order and need an idempotency key, so two requests at the same moment cannot overdraw an
+> account or pay twice, and concurrency tests with 8 threads prove it. Next is AI to
+> categorise transactions, using a local model and only where rules fail.
 
 ## The two-minute version
 
@@ -136,7 +138,7 @@ not: in India, account data is shared through RBI's Account Aggregator framework
 licensed aggregator carries the data with the customer's consent between regulated
 institutions only, and payments need a bank or a licensed payment provider on NPCI's network.
 What the project does model is the hard part of a bank's own system: exact money, a ledger
-that cannot drift from the balance, ownership checks and, next, concurrent transfers. In a
+that cannot drift from the balance, ownership checks and concurrent transfers. In a
 real deployment the transactions would come from the bank's core system, or, for a fintech,
 from Account Aggregator data with the customer's consent.
 
@@ -164,6 +166,112 @@ I planted bugs, one at a time, predicted which tests would fail, and checked:
 Each prediction matched. Together they show why I keep both kinds of test: each bug was
 caught by exactly one layer, and a different layer each time.
 
+## Questions you should expect (week 2: transfers)
+
+**Walk me through a transfer.**
+The controller passes the request and the `Idempotency-Key` header to `TransferService`. It
+first checks whether this customer already used the key; if so it returns the stored result.
+Otherwise `TransferExecutor` runs one transaction: it resolves both account numbers (the
+source must be the caller's, or 404), locks both rows lower ID first, inserts the transfer
+row and flushes it, debits the source, credits the destination and writes two ledger
+entries pointing at the transfer. Any exception rolls all of it back. A new transfer is a
+201; a replay is a 200 with `Idempotent-Replayed: true`.
+
+**Why is the transactional code in a separate class?**
+`@Transactional` is applied by a proxy around the bean. A method calling another method of
+the same object (`this.execute()`) bypasses the proxy, so no transaction starts and no error
+tells you. Putting it in `TransferExecutor` means the call goes through the proxy. Other
+fixes exist (injecting the bean into itself, `TransactionTemplate`), but a separate bean is
+the clearest.
+
+**What happens if two withdrawals hit the same account at the same moment?**
+Without protection both read the same balance, both pass the "enough money?" check, and
+both subtract: a check-then-act race that overdraws the account. I lock the account row with
+`SELECT ... FOR UPDATE` before reading the balance, so the second transaction waits until
+the first commits and then sees the real balance. The test: 500 in the account, 10 threads
+each take 100 at once, exactly 5 succeed, 5 get "insufficient funds", final balance 0, and
+the ledger total matches.
+
+**Pessimistic or optimistic locking: which and why?**
+Pessimistic (`FOR UPDATE`) for transfers: conflicts on a busy account are likely, and making
+users retry a payment is worse than a few milliseconds of waiting. Optimistic (`@Version`)
+stays on as a safety net for any code path that forgets the lock; its failure becomes a 409
+"please retry". Optimistic fits data that is rarely edited at the same time, like a profile.
+
+**What is a deadlock and how do you prevent it here?**
+Two transactions each hold a lock the other needs, so neither can continue; MySQL detects it
+and rolls one back (error 1213). A->B and B->A at the same time would do exactly that if
+each locked its own source first. I always lock the lower account ID first, so both
+transactions queue on the same first lock and no cycle can form. Without that rule, 20 of 40
+opposite transfers in my test died of deadlocks.
+
+**What is an idempotency key and why does a transfer need one?**
+If the response to a transfer is lost (timeout, dropped connection), the client cannot tell
+whether the money moved and will retry. The client generates a UUID once per intended
+transfer and sends it on every retry. The server stores it with a unique constraint per
+customer; a repeat returns the original result instead of moving money again. The same key
+with a different amount or account is a 409, because that is a client bug, not a retry.
+
+**Two identical requests with the same key arrive at the exact same moment. What happens?**
+Both look up the key and find nothing, so both try to execute. The transfer row is inserted
+and flushed before any money moves, and the unique constraint lets only one insert succeed.
+The loser gets a duplicate-key error, its transaction rolls back (no money moved), and
+`TransferService` catches `DataIntegrityViolationException`, reads the winner's transfer and
+returns it as a replay. The test sends 8 identical requests at once: one reference, exactly
+one non-replay, balance reduced once.
+
+**Why not just check if the key exists before inserting?**
+That check is itself a check-then-act race: two requests can both see "not there". Only the
+database constraint is atomic. The lookup is still useful as the fast path for ordinary,
+sequential retries, but correctness comes from the constraint. A planted bug showed it: with
+the catch removed, 7 of the 8 simultaneous requests failed with a duplicate-key error.
+
+**Why is insufficient funds a 422 and not a 400?**
+400 means the request is malformed. This request is valid; the account's current state makes
+it impossible. 422 (Unprocessable Content) says exactly that, and tells the client that
+resending the same request will not help until the balance changes.
+
+**What is the N+1 problem and where did you avoid it?**
+Loading a list, then lazily loading a relation for each item: 1 query plus N. A statement
+page of 20 entries, each showing its transfer reference, would be 21 queries. I use
+`left join fetch e.transfer` (left, because deposits have no transfer) and a separate count
+query for paging, because a count with a fetch join is invalid.
+
+**How do you test concurrency?**
+An `ExecutorService` with 8 threads and a `CountDownLatch` as a start gate, so all threads
+start at the same instant and really overlap. Each records success or its exception. After
+they finish I check the results and, with `JdbcTemplate`, the invariants in the database:
+ledger total equals the balance, money neither created nor lost. The test class is not
+`@Transactional`, so each thread uses its own connection, like real requests.
+
+**A concurrency test might pass by luck. How do you know yours work?**
+I planted three bugs, one at a time, predicted the result, ran the suite and reverted:
+- **Locks taken in request order (source first) instead of lower ID first.** Predicted: only
+  the opposite-transfers test fails, with deadlocks. Result: exactly that; 20 of 40
+  transfers failed with MySQL 1213. Everything else passed, because other tests never send
+  money in both directions at once.
+- **Row lock removed (`findById` instead of `findByIdForUpdate`), `@Version` kept.**
+  Predicted: the opposite-transfers and overdraft tests fail, mostly with optimistic-lock
+  failures. Result: both failed, but mostly with **deadlocks**, plus only 4 optimistic-lock
+  failures; the overdraft test got 2 successes instead of 5. My prediction about the cause
+  was wrong. The reason: inserting the transfer row puts InnoDB shared locks on both account
+  rows (foreign-key check), and two transactions that both hold shared locks and both want
+  exclusive locks for the update deadlock. `FOR UPDATE` takes the exclusive lock first and
+  avoids it. (problems-and-fixes, entry 11)
+- **Duplicate-key race not handled** (catching the wrong exception). Predicted: only the
+  simultaneous-duplicates test fails, with 7 duplicate-key errors, and money stays correct.
+  Result: exactly that; 34 of 35 passed. The sequential retry test still passed, because the
+  lookup handles it, which is why the concurrent test is needed.
+
+Each bug was caught on the first run by the test I expected, and the wrong prediction
+taught me something real about InnoDB locking.
+
+**What would change if accounts lived in separate services?**
+The transfer could no longer be one ACID transaction. It would need a saga: debit, then
+credit, with a compensating credit if the second step fails, idempotency on every step, and
+handling of unknown outcomes after timeouts. That is the problem my Ecom project deals with;
+here a single database makes it one transaction, which is why I kept it a monolith.
+
 ## Known weaknesses (say them before they are found)
 
 - Tokens cannot be revoked before they expire (15 minutes). Refresh tokens with rotation,
@@ -172,6 +280,13 @@ caught by exactly one layer, and a different layer each time.
   failed attempts (as in Ecom) is an easy addition.
 - The JWT secret has a development default in `application.properties`. A real deployment
   must set `SMARTBANK_JWT_SECRET`.
-- No deposits other than the opening deposit yet, and no transfers: that is week 2.
+- No deposits other than the opening deposit yet (transfers move money, nothing adds it).
+- Idempotency keys are kept forever. A real system would expire them (for example after
+  24 hours) with a scheduled clean-up, to keep the table small.
+- Transfers on one hot account run strictly one after another because of the row lock.
+  Correct for money, but a very busy account (a merchant) would need a different design,
+  such as batching or splitting the balance into sub-accounts.
+- Only transfers between existing smartbank accounts; no external payments (by design, see
+  the README).
 - No test yet sends a correctly signed token with the wrong issuer, so removing the issuer
   check would not be caught. A test for it is a small addition.
